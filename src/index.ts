@@ -1,4 +1,5 @@
 import { setPresence } from "./presence";
+import { commands } from "./commands";
 import { handleCommand } from "./handlers/command";
 import { Client, GatewayIntentBits } from "discord.js";
 
@@ -25,6 +26,13 @@ client.on("interactionCreate", async (interaction) => {
     console.log(`Received command: ${interaction.commandName}`);
     try {
       await handleCommand(interaction);
+    } catch (e) {
+      console.error(e);
+    }
+  }
+  if (interaction.isAutocomplete()) {
+    try {
+      await commands[interaction.commandName]?.autocomplete?.(interaction);
     } catch (e) {
       console.error(e);
     }

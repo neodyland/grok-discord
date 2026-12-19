@@ -1,21 +1,8 @@
-import { streamText, type ImagePart, type ModelMessage, type TextPart } from "ai";
+import { gateway, streamText, type ImagePart, type ModelMessage, type TextPart } from "ai";
 import { AttachmentBuilder, MessageFlags, type Message } from "discord.js";
 import { BOT_ID, LOADING_EMOJI } from "../constant";
-import { openai, type OpenAILanguageModelResponsesOptions } from "@ai-sdk/openai";
+import { getLanguage, getModel, type Language } from "../settings";
 import AsyncLock from "async-lock";
-
-const openaiOptions: OpenAILanguageModelResponsesOptions = {
-  reasoningSummary: "auto",
-  reasoningEffort: "medium",
-  maxToolCalls: 7,
-};
-const openaiModel = "openai/gpt-5.4-mini";
-const openaiInstantOptions: OpenAILanguageModelResponsesOptions = {
-  reasoningSummary: "auto",
-  reasoningEffort: "none",
-  maxToolCalls: 3,
-};
-const openaiInstantModel = "openai/gpt-5.4-nano";
 
 const globalLock = new AsyncLock();
 
@@ -36,7 +23,8 @@ function processFinalText(text: string) {
   return text.trim();
 }
 
-const basicPrompt = `<instruction-per-language>
+const basicPrompts: Record<Language, string> = {
+  ja: `<instruction-per-language>
 <language>Japanese</language>
 <important>美しくて正しい言葉、丁寧な言葉を使い、誠実さを感じさせる日本語を話すこと</important>
 <not-allowed-phrases>
@@ -52,7 +40,25 @@ const basicPrompt = `<instruction-per-language>
 <not-allowed-vocab>
 本質/重要/最大化/最適化/していきましょう/〜すべき/必須/欠かせません/結論から言うと/まずは/念のため/一般的に/要するに/つまり/〜ということですね/〜ですよね/いかがでしょうか/いい質問ですね/さすがです/素晴らしい/鋭い/安心してください/誰でも簡単に/今すぐ/たった○○で/完全版/完全攻略/保存版/決定版/最適解/勝ち筋/刺さる/効く/伸びる/爆伸び/バズる/神/コスパ/丸投げ/テンプレ/鉄板/王道/エモい/伸びしろ/圧倒的/一撃で/秒で/ガチで/間違いない/激アツ/確実に/必ず/これだけでOK/このままコピペでOK/気づき/マインドセット/ゴール設定/ビジョン/ミッション/自己投資/ブレークスルー/限界を超える/可能性を広げる/一歩踏み出す/行動変容/エンパワーメント/共創/シナジー/ウィンウィン/ゲームチェンジャー/パラダイムシフト/レバレッジ/ポテンシャル/コンフォートゾーン/なりたい自分/ベストバージョン/腹落ち/フック/抑えるべき点/必要なら/まとめ/絞る/整理する/短く
 </not-allowed-vocab>
-</instruction-per-language>`;
+</instruction-per-language>`,
+  en: `<instruction-per-language>
+<language>English</language>
+<important>Write correct, courteous English that reads as sincere.</important>
+<not-allowed-phrases>
+The user strongly dislikes the way LLMs usually write.
+Writing in that default style makes the user very uncomfortable, so follow these rules strictly.
+
+- Never use hollow buzzwords, self-help or marketing language, hype, or the tone of a seminar speaker
+- Do not routinely use exclamation marks, emoji, provocation, metaphors, praise, or expressions of sympathy
+- No preamble, personal impressions, or pleasantries. No filler agreement or validation
+- Never announce how you will answer, such as "in short" or "to keep it brief"
+- Do not use the vocabulary listed below
+</not-allowed-phrases>
+<not-allowed-vocab>
+essential/crucial/maximize/optimize/let's dive in/you should/must-have/the bottom line is/first off/just in case/generally speaking/in other words/basically/great question/good catch/amazing/sharp/rest assured/anyone can/right now/in just/ultimate guide/definitive/game changer/paradigm shift/leverage/synergy/win-win/unlock/empower/mindset/journey/level up/best version of yourself/comfort zone/takeaway/key points/in summary/if you'd like/let me know if
+</not-allowed-vocab>
+</instruction-per-language>`,
+};
 
 function messageToModelMessage(message: Message): ModelMessage {
   const cleanContent = message.cleanContent.trim();
@@ -100,22 +106,15 @@ function messageToModelMessage(message: Message): ModelMessage {
   }
 }
 
-const INSTANT_TRIGGER = "!fast";
-
 function replacePromptMessage(message: Message, content: string) {
-  content = content.replaceAll(INSTANT_TRIGGER, "").replaceAll(`<@${BOT_ID}>`, "");
+  content = content.replaceAll(`<@${BOT_ID}>`, "");
   const guildMe = message.guild?.members.me?.displayName;
   if (guildMe) content = content.replaceAll(`@${guildMe}`, "");
   return content.trim();
 }
 
-function promptToModelMessageAndMode(message: Message): {
-  message: ModelMessage;
-  mode: "instant" | "normal";
-} {
+function promptToModelMessage(message: Message): ModelMessage {
   const modelMessage = messageToModelMessage(message);
-  const mode = message.cleanContent.includes(INSTANT_TRIGGER) ? "instant" : "normal";
-  // clean content to remove client id and mode trigger
   if (typeof modelMessage.content === "string") {
     modelMessage.content = replacePromptMessage(message, modelMessage.content);
   } else if (Array.isArray(modelMessage.content)) {
@@ -132,7 +131,7 @@ function promptToModelMessageAndMode(message: Message): {
       }
     });
   }
-  return { message: modelMessage, mode };
+  return modelMessage;
 }
 
 export async function streamingReponse(
@@ -147,7 +146,6 @@ export async function streamingReponse(
         promptMessage.author.username
       }(${promptMessage.author.id})'s request`,
     );
-    let webSearchTriggered = 0;
     let allowedStepsLeft = 20;
     const messages: ModelMessage[] = [];
     for (const entry of history.toSorted((a, b) => a.createdTimestamp - b.createdTimestamp)) {
@@ -156,19 +154,16 @@ export async function streamingReponse(
       }
       messages.push(messageToModelMessage(entry));
     }
-    const { message: promptModelMessage, mode } = promptToModelMessageAndMode(promptMessage);
-    messages.push(promptModelMessage);
+    messages.push(promptToModelMessage(promptMessage));
+    const scopeId = message.guildId ?? message.channelId;
     const result = streamText({
-      model: mode === "instant" ? openaiInstantModel : openaiModel,
-      system: `${basicPrompt}\n\n<system>${systemPrompt}</system>`,
+      model: await getModel(scopeId),
+      instructions: `${basicPrompts[await getLanguage(scopeId)]}\n\n<system>${systemPrompt}</system>`,
       messages,
-      //tools: {
-      //    web_search: openai.tools.webSearch(),
-      //},
-      providerOptions: {
-        openai: mode === "instant" ? openaiInstantOptions : openaiOptions,
+      tools: {
+        web_search: gateway.tools.deepseekSearch(),
       },
-      onFinish: async ({ text, sources, totalUsage }) => {
+      onEnd: async ({ text, sources, usage, steps }) => {
         const sourceTexts = [];
         const uniqueUrls = new Set<string>();
         for (const source of sources) {
@@ -180,25 +175,23 @@ export async function streamingReponse(
         const attachments = [];
         let finalText = "";
         text = processFinalText(text);
-        const noCacheInput = totalUsage.inputTokenDetails.noCacheTokens;
-        const cacheReadInput = totalUsage.inputTokenDetails.cacheReadTokens;
-        const output = totalUsage.outputTokens;
+        const noCacheInput = usage.inputTokenDetails.noCacheTokens;
+        const cacheReadInput = usage.inputTokenDetails.cacheReadTokens;
         if (!noCacheInput) {
           console.warn("No no-cache input tokens? This might be an error in usage tracking.");
-        }
-        if (!output) {
-          console.warn("No output tokens? This might be an error in usage tracking.");
         }
         if (!cacheReadInput) {
           console.warn("No cache read input tokens? This might be an error in usage tracking.");
         }
-        const tokenCost =
-          (((noCacheInput || 0) * 0.2 + (cacheReadInput || 0) * 0.02 + (output || 0) * 1.25) *
-            100 *
-            10000) /
-          1_000_000;
-        const toolCost = (webSearchTriggered * 10.0 * 100 * 10000) / 1000;
-        const costText = `Model: ${Math.round(tokenCost) / 10000}cents | Tools: ${Math.round(toolCost) / 10000}cents | Total: ${Math.round(tokenCost + toolCost) / 10000}cents`;
+        let totalCost = 0;
+        let tokenCost = 0;
+        for (const step of steps) {
+          const metadata = step.providerMetadata?.gateway;
+          totalCost += Number(metadata?.cost ?? 0) * 100 * 10000;
+          tokenCost += Number(metadata?.inferenceCost ?? 0) * 100 * 10000;
+        }
+        const toolCost = totalCost - tokenCost;
+        const costText = `Model: ${Math.round(tokenCost) / 10000}cents | Tools: ${Math.round(toolCost) / 10000}cents | Total: ${Math.round(totalCost) / 10000}cents`;
         const cachedRatio =
           cacheReadInput !== undefined && noCacheInput !== undefined
             ? Math.round((cacheReadInput / (cacheReadInput + noCacheInput)) * 10000) / 100
@@ -259,7 +252,7 @@ export async function streamingReponse(
         flags: MessageFlags.SuppressEmbeds,
       });
     }
-    for await (const chunk of result.fullStream) {
+    for await (const chunk of result.stream) {
       if (allowedStepsLeft <= 0) {
         console.log(
           `${
@@ -299,7 +292,6 @@ export async function streamingReponse(
           let text = `Doing ${chunk.toolName}`;
           if (chunk.toolName === "web_search") {
             text = "Searching the web";
-            webSearchTriggered++;
           }
           await updateTrace(`${LOADING_EMOJI} ${text}`);
           break;

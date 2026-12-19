@@ -8,10 +8,11 @@
     "start": "bun src/index.ts"
   },
   "dependencies": {
-    "@ai-sdk/openai": "^3.0.41",
-    "ai": "^6.0.116",
+    "@keyv/sqlite": "^6.2.0",
+    "ai": "^7.1.15",
     "async-lock": "^1.4.1",
     "discord.js": "^14.25.1",
+    "keyv": "^6.2.0",
     "zod": "^4.3.6"
   },
   "devDependencies": {

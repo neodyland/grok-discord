@@ -1,4 +1,7 @@
 const LOADING_EMOJI = process.env.LOADING_EMOJI || "⏳";
+const MODEL = process.env.MODEL || "zai/glm-5.3";
+const AI_GATEWAY_API_KEY = process.env.AI_GATEWAY_API_KEY;
+const TOKEN_PASS_API_KEY = process.env.TOKEN_PASS_API_KEY;
 
 function getBotToken() {
   const token = process.env.BOT_TOKEN;
@@ -53,6 +56,9 @@ if (OWNERS.length === 0) {
 
 export {
   LOADING_EMOJI,
+  MODEL,
+  AI_GATEWAY_API_KEY,
+  TOKEN_PASS_API_KEY,
   BOT_TOKEN,
   BOT_ID,
   MENTION_MAX_FETCHES,
