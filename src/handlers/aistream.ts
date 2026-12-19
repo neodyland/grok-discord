@@ -1,6 +1,7 @@
 import { gateway, streamText, type ImagePart, type ModelMessage, type TextPart } from "ai";
 import { AttachmentBuilder, MessageFlags, type Message } from "discord.js";
 import { BOT_ID, LOADING_EMOJI } from "../constant";
+import { isVisionModel } from "../models";
 import { getLanguage, getModel, type Language } from "../settings";
 import AsyncLock from "async-lock";
 
@@ -60,7 +61,18 @@ essential/crucial/maximize/optimize/let's dive in/you should/must-have/the botto
 </instruction-per-language>`,
 };
 
-function messageToModelMessage(message: Message): ModelMessage {
+function imageUrls(message: Message) {
+  return message.attachments
+    .filter(
+      (att) =>
+        att.contentType &&
+        ["image/png", "image/jpeg", "image/gif", "image/webp"].includes(att.contentType),
+    )
+    .map((att) => att.proxyURL)
+    .slice(0, 4);
+}
+
+function messageToModelMessage(message: Message, vision: boolean): ModelMessage {
   const cleanContent = message.cleanContent.trim();
   if (message.author.id === BOT_ID) {
     return {
@@ -68,14 +80,7 @@ function messageToModelMessage(message: Message): ModelMessage {
       content: cleanContent && cleanContent.length > 0 ? cleanContent : "(empty message)",
     };
   } else {
-    const attachments = message.attachments
-      .filter(
-        (att) =>
-          att.contentType &&
-          ["image/png", "image/jpeg", "image/gif", "image/webp"].includes(att.contentType),
-      )
-      .map((att) => att.proxyURL)
-      .slice(0, 4);
+    const attachments = vision ? imageUrls(message) : [];
     const text = `${message.author.displayName}(${message.author.username}) ${
       cleanContent.length > 0
         ? cleanContent
@@ -113,8 +118,8 @@ function replacePromptMessage(message: Message, content: string) {
   return content.trim();
 }
 
-function promptToModelMessage(message: Message): ModelMessage {
-  const modelMessage = messageToModelMessage(message);
+function promptToModelMessage(message: Message, vision: boolean): ModelMessage {
+  const modelMessage = messageToModelMessage(message, vision);
   if (typeof modelMessage.content === "string") {
     modelMessage.content = replacePromptMessage(message, modelMessage.content);
   } else if (Array.isArray(modelMessage.content)) {
@@ -147,17 +152,19 @@ export async function streamingReponse(
       }(${promptMessage.author.id})'s request`,
     );
     let allowedStepsLeft = 20;
+    const scopeId = message.guildId ?? message.channelId;
+    const model = await getModel(scopeId);
+    const vision = await isVisionModel(model);
     const messages: ModelMessage[] = [];
     for (const entry of history.toSorted((a, b) => a.createdTimestamp - b.createdTimestamp)) {
       if (entry.cleanContent.trim().startsWith("!")) {
         continue;
       }
-      messages.push(messageToModelMessage(entry));
+      messages.push(messageToModelMessage(entry, vision));
     }
-    messages.push(promptToModelMessage(promptMessage));
-    const scopeId = message.guildId ?? message.channelId;
+    messages.push(promptToModelMessage(promptMessage, vision));
     const result = streamText({
-      model: await getModel(scopeId),
+      model,
       instructions: `${basicPrompts[await getLanguage(scopeId)]}\n\n<system>${systemPrompt}</system>`,
       messages,
       tools: {
@@ -206,6 +213,9 @@ export async function streamingReponse(
           text += ` | ${cachedRatio}% cached`;
         }
         text = `${text} | ${messages.length + 1} messages in context`;
+        if (!vision && imageUrls(promptMessage).length > 0) {
+          text += `\n-# ⚠️ \`${model}\` cannot see images, so the attached image was ignored. Switch to a vision-capable model with \`/config\`.`;
+        }
         if (text.length > 2000) {
           attachments.push(
             new AttachmentBuilder(Buffer.from(text, "utf-8"), {

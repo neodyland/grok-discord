@@ -1,6 +1,11 @@
 import { AI_GATEWAY_API_KEY, TOKEN_PASS_API_KEY } from "./constant";
 
-type Model = { id: string; name: string; type: string };
+type Model = {
+  id: string;
+  name: string;
+  type: string;
+  modalities?: { input?: string[] };
+};
 
 const REFRESH_INTERVAL = 60 * 60 * 1000;
 const cache = new Map<string | undefined, { models: Model[]; fetchedAt: number }>();
@@ -27,4 +32,13 @@ export async function getSelectableModels() {
 
 export function getAllModels() {
   return getLanguageModels(AI_GATEWAY_API_KEY);
+}
+
+export function supportsVision(model: Model) {
+  return model.modalities?.input?.includes("image") ?? false;
+}
+
+export async function isVisionModel(id: string) {
+  const model = (await getAllModels()).find((entry) => entry.id === id);
+  return model ? supportsVision(model) : false;
 }

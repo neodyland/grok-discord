@@ -8,19 +8,21 @@ import {
   type CommandInteraction,
 } from "discord.js";
 import { MODEL } from "../constant";
-import { getSelectableModels } from "../models";
+import { getSelectableModels, isVisionModel, supportsVision } from "../models";
 import { getLanguage, getModel, setLanguage, setModel, type Language } from "../settings";
 
 const DEFAULT_VALUE = "default";
 const MODEL_MENU = "config-model";
 const LANGUAGE_MENU = "config-language";
+const VISION_EMOJI = { name: "👁️" };
 const LANGUAGES: Record<Language, string> = { ja: "日本語", en: "English" };
 
 async function render(scopeId: string, scopeName: string, disabled = false) {
-  const [models, model, language] = await Promise.all([
+  const [models, model, language, defaultVision] = await Promise.all([
     getSelectableModels(),
     getModel(scopeId),
     getLanguage(scopeId),
+    isVisionModel(MODEL),
   ]);
   const listed = models.find((entry) => entry.id === model);
   const modelLabel = listed ? listed.name : model === MODEL ? "Default" : "Custom";
@@ -34,12 +36,14 @@ async function render(scopeId: string, scopeName: string, disabled = false) {
         description: MODEL,
         value: DEFAULT_VALUE,
         default: !listed && model === MODEL,
+        ...(defaultVision && { emoji: VISION_EMOJI }),
       },
       ...models.map((entry) => ({
         label: entry.name,
         description: entry.id,
         value: entry.id,
         default: entry.id === model,
+        ...(supportsVision(entry) && { emoji: VISION_EMOJI }),
       })),
     );
   const languageMenu = new StringSelectMenuBuilder()
@@ -60,6 +64,11 @@ async function render(scopeId: string, scopeName: string, disabled = false) {
     )
     .addSeparatorComponents((separator) => separator)
     .addTextDisplayComponents((text) => text.setContent(`### Model\n${modelLabel} \`${model}\``))
+    .addTextDisplayComponents((text) =>
+      text.setContent(
+        `### Models with 👁️ next to them are vision-capable, and can see attached images.`,
+      ),
+    )
     .addActionRowComponents(
       new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(modelMenu),
     )
