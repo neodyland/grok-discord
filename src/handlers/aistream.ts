@@ -1,47 +1,39 @@
-import {
-    streamText,
-    type ImagePart,
-    type ModelMessage,
-    type TextPart,
-} from "ai";
+import { streamText, type ImagePart, type ModelMessage, type TextPart } from "ai";
 import { AttachmentBuilder, MessageFlags, type Message } from "discord.js";
 import { BOT_ID, LOADING_EMOJI } from "../constant";
-import {
-    openai,
-    type OpenAILanguageModelResponsesOptions,
-} from "@ai-sdk/openai";
+import { openai, type OpenAILanguageModelResponsesOptions } from "@ai-sdk/openai";
 import AsyncLock from "async-lock";
 
 const openaiOptions: OpenAILanguageModelResponsesOptions = {
-    reasoningSummary: "auto",
-    reasoningEffort: "medium",
-    maxToolCalls: 7,
+  reasoningSummary: "auto",
+  reasoningEffort: "medium",
+  maxToolCalls: 7,
 };
 const openaiModel = "openai/gpt-5.4-mini";
 const openaiInstantOptions: OpenAILanguageModelResponsesOptions = {
-    reasoningSummary: "auto",
-    reasoningEffort: "none",
-    maxToolCalls: 3,
+  reasoningSummary: "auto",
+  reasoningEffort: "none",
+  maxToolCalls: 3,
 };
 const openaiInstantModel = "openai/gpt-5.4-nano";
 
 const globalLock = new AsyncLock();
 
 function removeLast(text: string, phrase: string) {
-    if (!text.includes(phrase)) return text;
-    return text.split(phrase).slice(0, -1).join(phrase);
+  if (!text.includes(phrase)) return text;
+  return text.split(phrase).slice(0, -1).join(phrase);
 }
 
 function processFinalText(text: string) {
-    for (const phrase of ["必要なら", "提案でき", "案内でき"]) {
-        if (text.includes(phrase)) {
-            const before = text.split(phrase)[0];
-            if (before) {
-                text = `${removeLast(before, "。")}。` || text;
-            }
-        }
+  for (const phrase of ["必要なら", "提案でき", "案内でき"]) {
+    if (text.includes(phrase)) {
+      const before = text.split(phrase)[0];
+      if (before) {
+        text = `${removeLast(before, "。")}。` || text;
+      }
     }
-    return text.trim();
+  }
+  return text.trim();
 }
 
 const basicPrompt = `<instruction-per-language>
@@ -63,325 +55,276 @@ const basicPrompt = `<instruction-per-language>
 </instruction-per-language>`;
 
 function messageToModelMessage(message: Message): ModelMessage {
-    const cleanContent = message.cleanContent.trim();
-    if (message.author.id === BOT_ID) {
-        return {
-            role: "assistant",
-            content:
-                cleanContent && cleanContent.length > 0
-                    ? cleanContent
-                    : "(empty message)",
-        };
-    } else {
-        const attachments = message.attachments
-            .filter(
-                (att) =>
-                    att.contentType &&
-                    [
-                        "image/png",
-                        "image/jpeg",
-                        "image/gif",
-                        "image/webp",
-                    ].includes(att.contentType),
-            )
-            .map((att) => att.proxyURL)
-            .slice(0, 4);
-        const text = `${
-            message.author.displayName
-        }(${message.author.username}) ${
-            cleanContent.length > 0
-                ? cleanContent
-                : attachments.length > 0
-                  ? `(empty message with ${attachments.length}image)`
-                  : "(empty message)"
-        }`;
-        const content =
-            attachments.length > 0
-                ? [
-                      {
-                          type: "text",
-                          text,
-                      } as TextPart,
-                      ...attachments.map(
-                          (url) =>
-                              ({
-                                  type: "image",
-                                  image: url,
-                              }) as ImagePart,
-                      ),
-                  ]
-                : text;
-        return {
-            role: "user",
-            content,
-        };
-    }
+  const cleanContent = message.cleanContent.trim();
+  if (message.author.id === BOT_ID) {
+    return {
+      role: "assistant",
+      content: cleanContent && cleanContent.length > 0 ? cleanContent : "(empty message)",
+    };
+  } else {
+    const attachments = message.attachments
+      .filter(
+        (att) =>
+          att.contentType &&
+          ["image/png", "image/jpeg", "image/gif", "image/webp"].includes(att.contentType),
+      )
+      .map((att) => att.proxyURL)
+      .slice(0, 4);
+    const text = `${message.author.displayName}(${message.author.username}) ${
+      cleanContent.length > 0
+        ? cleanContent
+        : attachments.length > 0
+          ? `(empty message with ${attachments.length}image)`
+          : "(empty message)"
+    }`;
+    const content =
+      attachments.length > 0
+        ? [
+            {
+              type: "text",
+              text,
+            } as TextPart,
+            ...attachments.map(
+              (url) =>
+                ({
+                  type: "image",
+                  image: url,
+                }) as ImagePart,
+            ),
+          ]
+        : text;
+    return {
+      role: "user",
+      content,
+    };
+  }
 }
 
 const INSTANT_TRIGGER = "!fast";
 
 function replacePromptMessage(message: Message, content: string) {
-    content = content
-        .replaceAll(INSTANT_TRIGGER, "")
-        .replaceAll(`<@${BOT_ID}>`, "");
-    const guildMe = message.guild?.members.me?.displayName;
-    if (guildMe) content = content.replaceAll(`@${guildMe}`, "");
-    return content.trim();
+  content = content.replaceAll(INSTANT_TRIGGER, "").replaceAll(`<@${BOT_ID}>`, "");
+  const guildMe = message.guild?.members.me?.displayName;
+  if (guildMe) content = content.replaceAll(`@${guildMe}`, "");
+  return content.trim();
 }
 
 function promptToModelMessageAndMode(message: Message): {
-    message: ModelMessage;
-    mode: "instant" | "normal";
+  message: ModelMessage;
+  mode: "instant" | "normal";
 } {
-    const modelMessage = messageToModelMessage(message);
-    const mode = message.cleanContent.includes(INSTANT_TRIGGER)
-        ? "instant"
-        : "normal";
-    // clean content to remove client id and mode trigger
-    if (typeof modelMessage.content === "string") {
-        modelMessage.content = replacePromptMessage(
-            message,
-            modelMessage.content,
-        );
-    } else if (Array.isArray(modelMessage.content)) {
-        modelMessage.content = modelMessage.content.map((part) => {
-            if (part.type === "text") {
-                return {
-                    ...part,
-                    text: replacePromptMessage(message, part.text),
-                };
-            } else if (part.type === "image") {
-                return part;
-            } else {
-                throw new Error("Unexpected part type that should not happen");
-            }
-        });
-    }
-    return { message: modelMessage, mode };
+  const modelMessage = messageToModelMessage(message);
+  const mode = message.cleanContent.includes(INSTANT_TRIGGER) ? "instant" : "normal";
+  // clean content to remove client id and mode trigger
+  if (typeof modelMessage.content === "string") {
+    modelMessage.content = replacePromptMessage(message, modelMessage.content);
+  } else if (Array.isArray(modelMessage.content)) {
+    modelMessage.content = modelMessage.content.map((part) => {
+      if (part.type === "text") {
+        return {
+          ...part,
+          text: replacePromptMessage(message, part.text),
+        };
+      } else if (part.type === "image") {
+        return part;
+      } else {
+        throw new Error("Unexpected part type that should not happen");
+      }
+    });
+  }
+  return { message: modelMessage, mode };
 }
 
 export async function streamingReponse(
-    message: Message,
-    systemPrompt: string,
-    promptMessage: Message,
-    history: Message[],
+  message: Message,
+  systemPrompt: string,
+  promptMessage: Message,
+  history: Message[],
 ) {
-    await globalLock.acquire("streamingResponse", async () => {
+  await globalLock.acquire("streamingResponse", async () => {
+    console.log(
+      `Trigger response generation with ${history.length} messages in context via ${
+        promptMessage.author.username
+      }(${promptMessage.author.id})'s request`,
+    );
+    let webSearchTriggered = 0;
+    let allowedStepsLeft = 20;
+    const messages: ModelMessage[] = [];
+    for (const entry of history.toSorted((a, b) => a.createdTimestamp - b.createdTimestamp)) {
+      if (entry.cleanContent.trim().startsWith("!")) {
+        continue;
+      }
+      messages.push(messageToModelMessage(entry));
+    }
+    const { message: promptModelMessage, mode } = promptToModelMessageAndMode(promptMessage);
+    messages.push(promptModelMessage);
+    const result = streamText({
+      model: mode === "instant" ? openaiInstantModel : openaiModel,
+      system: `${basicPrompt}\n\n<system>${systemPrompt}</system>`,
+      messages,
+      //tools: {
+      //    web_search: openai.tools.webSearch(),
+      //},
+      providerOptions: {
+        openai: mode === "instant" ? openaiInstantOptions : openaiOptions,
+      },
+      onFinish: async ({ text, sources, totalUsage }) => {
+        const sourceTexts = [];
+        const uniqueUrls = new Set<string>();
+        for (const source of sources) {
+          if (source.sourceType === "url" && !uniqueUrls.has(source.url)) {
+            uniqueUrls.add(source.url);
+            sourceTexts.push(`- ${source.title ?? "No Title"}: ${source.url}`);
+          }
+        }
+        const attachments = [];
+        let finalText = "";
+        text = processFinalText(text);
+        const noCacheInput = totalUsage.inputTokenDetails.noCacheTokens;
+        const cacheReadInput = totalUsage.inputTokenDetails.cacheReadTokens;
+        const output = totalUsage.outputTokens;
+        if (!noCacheInput) {
+          console.warn("No no-cache input tokens? This might be an error in usage tracking.");
+        }
+        if (!output) {
+          console.warn("No output tokens? This might be an error in usage tracking.");
+        }
+        if (!cacheReadInput) {
+          console.warn("No cache read input tokens? This might be an error in usage tracking.");
+        }
+        const tokenCost =
+          (((noCacheInput || 0) * 0.2 + (cacheReadInput || 0) * 0.02 + (output || 0) * 1.25) *
+            100 *
+            10000) /
+          1_000_000;
+        const toolCost = (webSearchTriggered * 10.0 * 100 * 10000) / 1000;
+        const costText = `Model: ${Math.round(tokenCost) / 10000}cents | Tools: ${Math.round(toolCost) / 10000}cents | Total: ${Math.round(tokenCost + toolCost) / 10000}cents`;
+        const cachedRatio =
+          cacheReadInput !== undefined && noCacheInput !== undefined
+            ? Math.round((cacheReadInput / (cacheReadInput + noCacheInput)) * 10000) / 100
+            : 0;
         console.log(
-            `Trigger response generation with ${history.length} messages in context via ${
-                promptMessage.author.username
-            }(${promptMessage.author.id})'s request`,
+          `${
+            promptMessage.author.username
+          }(${promptMessage.author.id})'s request finished | ${costText}`,
         );
-        let webSearchTriggered = 0;
-        let allowedStepsLeft = 20;
-        const messages: ModelMessage[] = [];
-        for (const entry of history.toSorted(
-            (a, b) => a.createdTimestamp - b.createdTimestamp,
-        )) {
-            if (entry.cleanContent.trim().startsWith("!")) {
-                continue;
-            }
-            messages.push(messageToModelMessage(entry));
+        text = `${text}\n-# ${costText}`;
+        if (cachedRatio !== undefined) {
+          text += ` | ${cachedRatio}% cached`;
         }
-        const { message: promptModelMessage, mode } =
-            promptToModelMessageAndMode(promptMessage);
-        messages.push(promptModelMessage);
-        const result = streamText({
-            model: mode === "instant" ? openaiInstantModel : openaiModel,
-            system: `${basicPrompt}\n\n<system>${systemPrompt}</system>`,
-            messages,
-            //tools: {
-            //    web_search: openai.tools.webSearch(),
-            //},
-            providerOptions: {
-                openai:
-                    mode === "instant" ? openaiInstantOptions : openaiOptions,
-            },
-            onFinish: async ({ text, sources, totalUsage }) => {
-                const sourceTexts = [];
-                const uniqueUrls = new Set<string>();
-                for (const source of sources) {
-                    if (
-                        source.sourceType === "url" &&
-                        !uniqueUrls.has(source.url)
-                    ) {
-                        uniqueUrls.add(source.url);
-                        sourceTexts.push(
-                            `- ${source.title ?? "No Title"}: ${source.url}`,
-                        );
-                    }
-                }
-                const attachments = [];
-                let finalText = "";
-                text = processFinalText(text);
-                const noCacheInput = totalUsage.inputTokenDetails.noCacheTokens;
-                const cacheReadInput =
-                    totalUsage.inputTokenDetails.cacheReadTokens;
-                const output = totalUsage.outputTokens;
-                if (!noCacheInput) {
-                    console.warn(
-                        "No no-cache input tokens? This might be an error in usage tracking.",
-                    );
-                }
-                if (!output) {
-                    console.warn(
-                        "No output tokens? This might be an error in usage tracking.",
-                    );
-                }
-                if (!cacheReadInput) {
-                    console.warn(
-                        "No cache read input tokens? This might be an error in usage tracking.",
-                    );
-                }
-                const tokenCost =
-                    (((noCacheInput || 0) * 0.2 +
-                        (cacheReadInput || 0) * 0.02 +
-                        (output || 0) * 1.25) *
-                        100 *
-                        10000) /
-                    1_000_000;
-                const toolCost =
-                    (webSearchTriggered * 10.0 * 100 * 10000) / 1000;
-                const costText = `Model: ${Math.round(tokenCost) / 10000}cents | Tools: ${Math.round(toolCost) / 10000}cents | Total: ${Math.round(tokenCost + toolCost) / 10000}cents`;
-                const cachedRatio =
-                    cacheReadInput !== undefined && noCacheInput !== undefined
-                        ? Math.round(
-                              (cacheReadInput /
-                                  (cacheReadInput + noCacheInput)) *
-                                  10000,
-                          ) / 100
-                        : 0;
-                console.log(
-                    `${
-                        promptMessage.author.username
-                    }(${promptMessage.author.id})'s request finished | ${costText}`,
-                );
-                text = `${text}\n-# ${costText}`;
-                if (cachedRatio !== undefined) {
-                    text += ` | ${cachedRatio}% cached`;
-                }
-                text = `${text} | ${messages.length + 1} messages in context`;
-                if (text.length > 2000) {
-                    attachments.push(
-                        new AttachmentBuilder(Buffer.from(text, "utf-8"), {
-                            name: "response.md",
-                        }),
-                    );
-                } else {
-                    finalText = text;
-                }
-                if (sourceTexts.length > 0) {
-                    attachments.push(
-                        new AttachmentBuilder(
-                            Buffer.from(sourceTexts.join("\n"), "utf-8"),
-                            {
-                                name: "references.txt",
-                            },
-                        ),
-                    );
-                }
-                await message.edit({
-                    content: finalText,
-                    files: attachments,
-                    flags: MessageFlags.SuppressEmbeds,
-                });
-            },
-            onError: async (error) => {
-                console.error("Error in streaming response:", error);
-                await message.edit({
-                    content: `Error while generating response`,
-                });
-            },
+        text = `${text} | ${messages.length + 1} messages in context`;
+        if (text.length > 2000) {
+          attachments.push(
+            new AttachmentBuilder(Buffer.from(text, "utf-8"), {
+              name: "response.md",
+            }),
+          );
+        } else {
+          finalText = text;
+        }
+        if (sourceTexts.length > 0) {
+          attachments.push(
+            new AttachmentBuilder(Buffer.from(sourceTexts.join("\n"), "utf-8"), {
+              name: "references.txt",
+            }),
+          );
+        }
+        await message.edit({
+          content: finalText,
+          files: attachments,
+          flags: MessageFlags.SuppressEmbeds,
         });
-        let reasoningText = "";
-        const keepedTraces: string[] = [];
-        async function updateTrace(newTrace: string) {
-            if (newTrace.trim().length === 0) return;
-            keepedTraces.push(newTrace);
-            if (keepedTraces.length > 5) {
-                keepedTraces.shift();
-            }
-            return message.edit({
-                content: keepedTraces
-                    .map((trace) =>
-                        trace.includes("\n")
-                            ? `\`\`\`\n${trace.slice(0, 300)}\n\`\`\``
-                            : trace.slice(0, 300),
-                    )
-                    .join("\n\n"),
-                flags: MessageFlags.SuppressEmbeds,
-            });
-        }
-        for await (const chunk of result.fullStream) {
-            if (allowedStepsLeft <= 0) {
-                console.log(
-                    `${
-                        promptMessage.author.username
-                    }(${promptMessage.author.id})'s request aborted due to reaching maximum reasoning/tool steps`,
-                );
-                await updateTrace(
-                    "Reached maximum number of reasoning/tool steps. Finishing up...",
-                );
-                break;
-            }
-            switch (chunk.type) {
-                case "reasoning-start": {
-                    reasoningText = "";
-                    break;
-                }
-                case "reasoning-delta": {
-                    reasoningText += chunk.text;
-                    break;
-                }
-                case "reasoning-end": {
-                    allowedStepsLeft--;
-                    reasoningText = reasoningText.trim();
-                    await updateTrace(
-                        reasoningText.length > 0
-                            ? reasoningText
-                            : "Thought for a brief moment",
-                    );
-                    break;
-                }
-                case "tool-result": {
-                    let text = `Got result from ${chunk.toolName}`;
-                    if (chunk.toolName === "web_search") {
-                        text = "Done searching the web";
-                    }
-                    await updateTrace(`${LOADING_EMOJI} ${text}`);
-                    break;
-                }
-                case "tool-call": {
-                    allowedStepsLeft--;
-                    let text = `Doing ${chunk.toolName}`;
-                    if (chunk.toolName === "web_search") {
-                        text = "Searching the web";
-                        webSearchTriggered++;
-                    }
-                    await updateTrace(`${LOADING_EMOJI} ${text}`);
-                    break;
-                }
-                default: {
-                    if (
-                        ![
-                            "tool-input-start",
-                            "tool-input-delta",
-                            "tool-input-end",
-                            "finish",
-                            "start",
-                            "start-step",
-                            "finish-step",
-                            "text-start",
-                            "text-delta",
-                            "text-end",
-                            "source",
-                        ].includes(chunk.type)
-                    ) {
-                        console.log("Other chunk:", chunk);
-                    }
-                    break;
-                }
-            }
-        }
+      },
+      onError: async (error) => {
+        console.error("Error in streaming response:", error);
+        await message.edit({
+          content: `Error while generating response`,
+        });
+      },
     });
+    let reasoningText = "";
+    const keepedTraces: string[] = [];
+    async function updateTrace(newTrace: string) {
+      if (newTrace.trim().length === 0) return;
+      keepedTraces.push(newTrace);
+      if (keepedTraces.length > 5) {
+        keepedTraces.shift();
+      }
+      return message.edit({
+        content: keepedTraces
+          .map((trace) =>
+            trace.includes("\n") ? `\`\`\`\n${trace.slice(0, 300)}\n\`\`\`` : trace.slice(0, 300),
+          )
+          .join("\n\n"),
+        flags: MessageFlags.SuppressEmbeds,
+      });
+    }
+    for await (const chunk of result.fullStream) {
+      if (allowedStepsLeft <= 0) {
+        console.log(
+          `${
+            promptMessage.author.username
+          }(${promptMessage.author.id})'s request aborted due to reaching maximum reasoning/tool steps`,
+        );
+        await updateTrace("Reached maximum number of reasoning/tool steps. Finishing up...");
+        break;
+      }
+      switch (chunk.type) {
+        case "reasoning-start": {
+          reasoningText = "";
+          break;
+        }
+        case "reasoning-delta": {
+          reasoningText += chunk.text;
+          break;
+        }
+        case "reasoning-end": {
+          allowedStepsLeft--;
+          reasoningText = reasoningText.trim();
+          await updateTrace(
+            reasoningText.length > 0 ? reasoningText : "Thought for a brief moment",
+          );
+          break;
+        }
+        case "tool-result": {
+          let text = `Got result from ${chunk.toolName}`;
+          if (chunk.toolName === "web_search") {
+            text = "Done searching the web";
+          }
+          await updateTrace(`${LOADING_EMOJI} ${text}`);
+          break;
+        }
+        case "tool-call": {
+          allowedStepsLeft--;
+          let text = `Doing ${chunk.toolName}`;
+          if (chunk.toolName === "web_search") {
+            text = "Searching the web";
+            webSearchTriggered++;
+          }
+          await updateTrace(`${LOADING_EMOJI} ${text}`);
+          break;
+        }
+        default: {
+          if (
+            ![
+              "tool-input-start",
+              "tool-input-delta",
+              "tool-input-end",
+              "finish",
+              "start",
+              "start-step",
+              "finish-step",
+              "text-start",
+              "text-delta",
+              "text-end",
+              "source",
+            ].includes(chunk.type)
+          ) {
+            console.log("Other chunk:", chunk);
+          }
+          break;
+        }
+      }
+    }
+  });
 }

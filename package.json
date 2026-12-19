@@ -1,24 +1,23 @@
 {
-    "name": "grok-discord",
-    "module": "src/index.ts",
-    "type": "module",
-    "private": true,
-    "scripts": {
-        "format": "biome format --write .",
-        "lint": "biome lint --fix .",
-        "start": "bun src/index.ts"
-    },
-    "devDependencies": {
-        "@biomejs/biome": "^2.4.7",
-        "@types/async-lock": "^1.4.2",
-        "@types/bun": "latest",
-        "typescript": "^5.9.3"
-    },
-    "dependencies": {
-        "@ai-sdk/openai": "^3.0.41",
-        "ai": "^6.0.116",
-        "async-lock": "^1.4.1",
-        "discord.js": "^14.25.1",
-        "zod": "^4.3.6"
-    }
+  "name": "grok-discord",
+  "private": true,
+  "type": "module",
+  "module": "src/index.ts",
+  "scripts": {
+    "format": "oxfmt",
+    "start": "bun src/index.ts"
+  },
+  "dependencies": {
+    "@ai-sdk/openai": "^3.0.41",
+    "ai": "^6.0.116",
+    "async-lock": "^1.4.1",
+    "discord.js": "^14.25.1",
+    "zod": "^4.3.6"
+  },
+  "devDependencies": {
+    "@types/async-lock": "^1.4.2",
+    "@types/bun": "latest",
+    "oxfmt": "^0.83.0",
+    "typescript": "^5.9.3"
+  }
 }
