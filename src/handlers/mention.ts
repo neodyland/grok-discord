@@ -1,6 +1,7 @@
 import type { Message } from "discord.js";
 import { LOADING_EMOJI, MENTION_MAX_FETCHES, MENTION_MAX_MESSAGES } from "../constant";
 import { streamingReponse } from "./aistream";
+import { shouldUseContext } from "./context";
 import { isOlderThanTimestamp } from "./reply";
 import { checkExecute } from "./ratelimits";
 
@@ -68,7 +69,7 @@ export async function handleMention(message: Message) {
   const reply = await message.reply({
     content: `${LOADING_EMOJI}Fetching context...`,
   });
-  const history = await createMessageHistory(message);
+  const history = (await shouldUseContext(message)) ? await createMessageHistory(message) : [];
   await reply.edit({
     content: `${LOADING_EMOJI}In queue to generate response with ${history.length + 1} messages in context...`,
   });

@@ -1,6 +1,7 @@
 import { SnowflakeUtil, type Message } from "discord.js";
 import { LOADING_EMOJI, REPLY_MAX_FETCHES } from "../constant";
 import { streamingReponse } from "./aistream";
+import { shouldUseContext } from "./context";
 import { checkExecute } from "./ratelimits";
 
 export function isOlderThanTimestamp(snowflakeId: string, timestamp: number): boolean {
@@ -45,7 +46,7 @@ export async function handleReply(message: Message) {
   const reply = await message.reply({
     content: `${LOADING_EMOJI}Fetching context...`,
   });
-  const history = await createMessageHistory(message);
+  const history = (await shouldUseContext(message)) ? await createMessageHistory(message) : [];
   await reply.edit({
     content: `${LOADING_EMOJI}In queue to generate response with ${history.length + 1} messages in context...`,
   });

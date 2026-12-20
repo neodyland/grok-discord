@@ -1,6 +1,5 @@
 import {
   ActionRowBuilder,
-  ComponentType,
   ContainerBuilder,
   MessageFlags,
   PermissionFlagsBits,
@@ -9,19 +8,35 @@ import {
 } from "discord.js";
 import { MODEL } from "../constant";
 import { getSelectableModels, isVisionModel, supportsVision } from "../models";
-import { getLanguage, getModel, setLanguage, setModel, type Language } from "../settings";
+import {
+  getContextMode,
+  getLanguage,
+  getModel,
+  setContextMode,
+  setLanguage,
+  setModel,
+  type ContextMode,
+  type Language,
+} from "../settings";
 
 const DEFAULT_VALUE = "default";
 const MODEL_MENU = "config-model";
 const LANGUAGE_MENU = "config-language";
+const CONTEXT_MENU = "config-context";
 const VISION_EMOJI = { name: "👁️" };
 const LANGUAGES: Record<Language, string> = { ja: "日本語", en: "English" };
+const CONTEXT_MODES: Record<ContextMode, { label: string; description: string }> = {
+  smart: { label: "Smart", description: "Earlier messages are read when the request needs them." },
+  always: { label: "Always", description: "Earlier messages are always read." },
+  off: { label: "Off", description: "Only the request message is sent." },
+};
 
 async function render(scopeId: string, scopeName: string, disabled = false) {
-  const [models, model, language, defaultVision] = await Promise.all([
+  const [models, model, language, contextMode, defaultVision] = await Promise.all([
     getSelectableModels(),
     getModel(scopeId),
     getLanguage(scopeId),
+    getContextMode(scopeId),
     isVisionModel(MODEL),
   ]);
   const listed = models.find((entry) => entry.id === model);
@@ -57,6 +72,18 @@ async function render(scopeId: string, scopeName: string, disabled = false) {
         default: value === language,
       })),
     );
+  const contextMenu = new StringSelectMenuBuilder()
+    .setCustomId(CONTEXT_MENU)
+    .setPlaceholder("Context")
+    .setDisabled(disabled)
+    .addOptions(
+      Object.entries(CONTEXT_MODES).map(([value, { label, description }]) => ({
+        label,
+        description,
+        value,
+        default: value === contextMode,
+      })),
+    );
   const container = new ContainerBuilder()
     .setAccentColor(0x5865f2)
     .addTextDisplayComponents((text) =>
@@ -76,6 +103,13 @@ async function render(scopeId: string, scopeName: string, disabled = false) {
     .addTextDisplayComponents((text) => text.setContent(`### Language\n${LANGUAGES[language]}`))
     .addActionRowComponents(
       new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(languageMenu),
+    )
+    .addSeparatorComponents((separator) => separator)
+    .addTextDisplayComponents((text) =>
+      text.setContent(`### Context\n${CONTEXT_MODES[contextMode].description}`),
+    )
+    .addActionRowComponents(
+      new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(contextMenu),
     );
   return {
     components: [container],
@@ -105,16 +139,16 @@ export default {
     const scopeName = interaction.guild?.name ?? "this DM";
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     const reply = await interaction.editReply(await render(scopeId, scopeName));
-    const collector = reply.createMessageComponentCollector({
-      componentType: ComponentType.StringSelect,
-      time: 5 * 60 * 1000,
-    });
+    const collector = reply.createMessageComponentCollector({ time: 5 * 60 * 1000 });
     collector.on("collect", async (selection) => {
+      if (!selection.isStringSelectMenu()) return;
       const value = selection.values[0];
       if (selection.customId === MODEL_MENU) {
         await setModel(scopeId, value === DEFAULT_VALUE ? undefined : value);
-      } else {
+      } else if (selection.customId === LANGUAGE_MENU) {
         await setLanguage(scopeId, value as Language);
+      } else {
+        await setContextMode(scopeId, value as ContextMode);
       }
       await selection.update(await render(scopeId, scopeName));
     });
